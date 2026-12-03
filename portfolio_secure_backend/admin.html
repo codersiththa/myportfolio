@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portfolio Admin</title>
+<style>
+:root{color-scheme:light dark;--bg:#101018;--card:#1b1b28;--fg:#f4f4fa;--muted:#aaaabd;--a:#8175ff;--line:#343447}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:40px auto;padding:0 18px}h1,h2{line-height:1.2}.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;margin:18px 0}
+input,textarea{width:100%;padding:11px;margin:5px 0 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+button,.button{border:0;border-radius:8px;padding:10px 15px;background:var(--a);color:white;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block;margin:4px}
+button.secondary{background:#454558}button.danger{background:#b53d52}.muted{color:var(--muted)}.hidden{display:none!important}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}.item{border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}
+.item p{white-space:pre-wrap}.status{min-height:24px;color:#a8e6bd}label{font-weight:650}
+</style>
+</head>
+<body>
+<main>
+  <h1>Portfolio Admin</h1>
+  <p class="muted">Manage portfolio projects and contact messages.</p>
+  <section id="loginPanel" class="panel">
+    <h2>Admin login</h2>
+    <form id="loginForm">
+      <label>Username<input name="username" required maxlength="80" autocomplete="username"></label>
+      <label>Password<input name="password" type="password" required maxlength="200" autocomplete="current-password"></label>
+      <button type="submit">Sign in</button>
+    </form>
+    <p id="loginStatus" class="status" role="status"></p>
+  </section>
+  <section id="dashboard" class="hidden">
+    <div class="panel">
+      <button id="logout" class="secondary" type="button">Log out</button>
+      <span id="welcome" class="muted"></span>
+    </div>
+    <section class="panel">
+      <h2 id="projectFormTitle">Add project</h2>
+      <form id="projectForm">
+        <input type="hidden" name="id">
+        <label>Category<input name="category" required maxlength="60" value="Project"></label>
+        <label>Project title<input name="title" required maxlength="100"></label>
+        <label>Description<textarea name="description" required maxlength="1000" rows="3"></textarea></label>
+        <label>Technologies<input name="tech" maxlength="200"></label>
+        <label>Project URL (optional, HTTPS only)<input name="url" type="url" maxlength="500" placeholder="https://..."></label>
+        <button type="submit">Save project</button><button id="cancelEdit" class="secondary hidden" type="button">Cancel edit</button>
+      </form>
+      <p id="projectStatus" class="status" role="status"></p>
+    </section>
+    <section class="panel"><h2>Projects</h2><div id="projects" class="grid"></div></section>
+    <section class="panel"><h2>Contact messages</h2><div id="messages" class="grid"></div></section>
+  </section>
+</main>
+<script>
+let csrfToken = '';
+const $ = s => document.querySelector(s);
+async function api(url, options={}) {
+  const headers = {...(options.headers||{})};
+  if (options.body) headers['Content-Type']='application/json';
+  if (options.method && options.method !== 'GET') headers['X-CSRF-Token']=csrfToken;
+  const r=await fetch(url,{credentials:'same-origin',...options,headers});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error||'Request failed');
+  return data;
+}
+async function getToken(){const r=await fetch('/api/csrf',{credentials:'same-origin'});if(!r.ok)throw new Error('Could not initialise security token');csrfToken=(await r.json()).csrfToken;}
+function showDashboard(username){$('#loginPanel').classList.add('hidden');$('#dashboard').classList.remove('hidden');$('#welcome').textContent='Signed in as '+username;}
+function safeText(tag,text){const el=document.createElement(tag);el.textContent=text??'';return el;}
+async function loadProjects(){
+ const list=await api('/api/admin/projects');const host=$('#projects');host.replaceChildren();
+ list.forEach(p=>{const box=document.createElement('article');box.className='item';box.append(safeText('h3',p.title),safeText('p',p.description),safeText('p',p.tech));
+ const edit=document.createElement('button');edit.textContent='Edit';edit.onclick=()=>{const f=$('#projectForm');Object.entries(p).forEach(([k,v])=>{if(f.elements[k])f.elements[k].value=v??''});$('#projectFormTitle').textContent='Edit project';$('#cancelEdit').classList.remove('hidden');window.scrollTo({top:0,behavior:'smooth'});};
+ const del=document.createElement('button');del.textContent='Delete';del.className='danger';del.onclick=async()=>{if(confirm('Delete this project?')){await api('/api/admin/projects/'+p.id,{method:'DELETE'});loadProjects();}};
+ box.append(edit,del);host.append(box);});
+}
+async function loadMessages(){
+ const list=await api('/api/admin/messages');const host=$('#messages');host.replaceChildren();
+ if(!list.length){host.append(safeText('p','No messages received yet.'));return;}
+ list.forEach(m=>{const box=document.createElement('article');box.className='item';box.append(safeText('h3',m.name),safeText('p',m.email),safeText('p',m.message),safeText('small',m.created_at+(m.is_read?' · Read':' · New')));
+ const read=document.createElement('button');read.textContent='Mark read';read.className='secondary';read.onclick=async()=>{await api('/api/admin/messages/'+m.id+'/read',{method:'PATCH'});loadMessages();};
+ const del=document.createElement('button');del.textContent='Delete';del.className='danger';del.onclick=async()=>{if(confirm('Delete this message?')){await api('/api/admin/messages/'+m.id,{method:'DELETE'});loadMessages();}};
+ box.append(read,del);host.append(box);});
+}
+function resetProjectForm(){$('#projectForm').reset();$('#projectForm').elements.id.value='';$('#projectFormTitle').textContent='Add project';$('#cancelEdit').classList.add('hidden');}
+$('#loginForm').addEventListener('submit',async e=>{e.preventDefault();$('#loginStatus').textContent='Signing in…';try{const data=Object.fromEntries(new FormData(e.target));const result=await api('/api/admin/login',{method:'POST',body:JSON.stringify(data)});csrfToken=result.csrfToken;showDashboard(result.username);await Promise.all([loadProjects(),loadMessages()]);}catch(err){$('#loginStatus').textContent=err.message;}});
+$('#projectForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.target;const data=Object.fromEntries(new FormData(f));const id=data.id;delete data.id;try{if(id)await api('/api/admin/projects/'+id,{method:'PUT',body:JSON.stringify(data)});else await api('/api/admin/projects',{method:'POST',body:JSON.stringify(data)});$('#projectStatus').textContent='Project saved.';resetProjectForm();await loadProjects();}catch(err){$('#projectStatus').textContent=err.message;}});
+$('#cancelEdit').onclick=resetProjectForm;
+$('#logout').onclick=async()=>{try{await api('/api/admin/logout',{method:'POST'});}finally{location.reload();}};
+(async()=>{try{await getToken();const me=await api('/api/admin/me');showDashboard(me.username);await Promise.all([loadProjects(),loadMessages()]);}catch(_){/* Show login panel */}})();
+</script>
+</body></html>
